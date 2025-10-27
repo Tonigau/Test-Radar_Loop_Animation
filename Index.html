@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>BOM Radar Loop – Mt Kanigan (IDR083)</title>
+<style>
+  body { background:#000; color:#ccc; text-align:center; font-family:sans-serif; }
+  img  { max-width:95vw; max-height:95vh; display:block; margin:auto; }
+  p    { margin:0.2em; }
+</style>
+</head>
+<body>
+<h3>Mt Kanigan Radar Loop</h3>
+<img id="radar" alt="Radar loading…">
+<p id="status"></p>
+<p id="next"></p>
+
+<script>
+const site = "IDR083";        // Radar ID
+const framesToShow = 7;       // Number of frames
+const frameInterval = 400;    // ms per frame (~2.5 fps)
+const bomBase = "http://reg.bom.gov.au/radar/";
+
+let imgs = [], current = 0, newestFrame = "";
+
+function parseTimestamp(fname) {
+  const m = fname.match(/\.(\d{12})\.png$/);
+  if (!m) return null;
+  const ts = m[1];
+  return new Date(Date.UTC(
+    +ts.slice(0,4), +ts.slice(4,6)-1, +ts.slice(6,8),
+    +ts.slice(8,10), +ts.slice(10,12)
+  ));
+}
+
+function estimateNextCheck(latest) {
+  const dt = parseTimestamp(latest);
+  if (!dt) return new Date(Date.now() + 600000); // fallback 10 min
+  dt.setUTCMinutes(dt.getUTCMinutes() + 6);  // assume 6-min radar interval
+  dt.setUTCMinutes(dt.getUTCMinutes() + 1);  // +1-min grace
+  return dt;
+}
+
+async function fetchFrameList() {
+  const res = await fetch(bomBase + site + "/");
+  const text = await res.text();
+  const matches = [...text.matchAll(new RegExp(site + "\\.T\\.\\d+\\.png", "g"))]
+                    .map(m => m[0]);
+  const unique = [...new Set(matches)].sort();
+  return unique.slice(-framesToShow).map(f => bomBase + f);
+}
+
+async function loadFrames() {
+  const status = document.getElementById("status");
+  const nextEl = document.getElementById("next");
+  try {
+    status.textContent = "Fetching latest frames…";
+    const frames = await fetchFrameList();
+    if (!frames.length) throw new Error("No frames found");
+    const newest = frames[frames.length-1];
+    if (newest === newestFrame) {
+      status.textContent = "No new frame yet (" + newestFrame.slice(-16,-4) + ")";
+      scheduleNextCheck();
+      return;
+    }
+    newestFrame = newest;
+    imgs = frames.map(u => { const i=new Image(); i.src=u; return i; });
+    const t = parseTimestamp(newestFrame);
+    const localTime = t ? t.toLocaleTimeString() : "Unknown";
+    status.textContent = "Loaded " + imgs.length + " frames. Latest: " + localTime;
+    const next = estimateNextCheck(newestFrame);
+    nextEl.textContent = "Next check about " + next.toLocaleTimeString();
+    scheduleNextCheck(next);
+  } catch(e) {
+    status.textContent = "Error: " + e.message;
+    scheduleNextCheck(); // try again later
+  }
+}
+
+function scheduleNextCheck(next) {
+  const now = new Date();
+  const delay = Math.max((next ? next - now : 10*60*1000), 60*1000);
+  setTimeout(loadFrames, delay);
+}
+
+function animateLoop() {
+  if (!imgs.length) return;
+  document.getElementById("radar").src = imgs[current].src;
+  current = (current + 1) % imgs.length;
+}
+
+async function main() {
+  await loadFrames();
+  setInterval(animateLoop, frameInterval);
+}
+
+main();
+</script>
+</body>
+</html>
